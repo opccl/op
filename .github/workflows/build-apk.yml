@@ -1,0 +1,377 @@
+name: Build Maxigram Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Maxigram Native Android Project
+        run: |
+          cat << 'MAXIGRAM_EOF' > "settings.gradle.kts"
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Maxigram"
+          include(":app")
+          MAXIGRAM_EOF
+
+          cat << 'MAXIGRAM_EOF' > "build.gradle.kts"
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          MAXIGRAM_EOF
+
+          cat << 'MAXIGRAM_EOF' > "gradle.properties"
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          MAXIGRAM_EOF
+
+          mkdir -p "app"
+          cat << 'MAXIGRAM_EOF' > "app/build.gradle.kts"
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "studio.ai.maxigram"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "studio.ai.maxigram"
+                  minSdk = 24
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      proguardFiles(
+                          getDefaultProguardFile("proguard-android-optimize.txt"),
+                          "proguard-rules.pro"
+                      )
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("androidx.activity:activity-ktx:1.9.2")
+          }
+          MAXIGRAM_EOF
+
+          mkdir -p "app/src/main"
+          cat << 'MAXIGRAM_EOF' > "app/src/main/AndroidManifest.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:label="Maxigram"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.Maxigram"
+                  android:usesCleartextTraffic="false">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden|keyboard"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          MAXIGRAM_EOF
+
+          mkdir -p "app/src/main/res/values"
+          cat << 'MAXIGRAM_EOF' > "app/src/main/res/values/themes.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.Maxigram" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="android:windowBackground">#090C12</item>
+                  <item name="android:statusBarColor">#090C12</item>
+                  <item name="android:navigationBarColor">#090C12</item>
+              </style>
+          </resources>
+          MAXIGRAM_EOF
+
+          mkdir -p "app/src/main/java/studio/ai/maxigram"
+          cat << 'MAXIGRAM_EOF' > "app/src/main/java/studio/ai/maxigram/MainActivity.kt"
+          package studio.ai.maxigram
+
+          import android.annotation.SuppressLint
+          import android.content.Intent
+          import android.graphics.Color
+          import android.net.Uri
+          import android.os.Bundle
+          import android.webkit.CookieManager
+          import android.webkit.DownloadListener
+          import android.webkit.ValueCallback
+          import android.webkit.WebChromeClient
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebSettings
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import androidx.activity.OnBackPressedCallback
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.view.WindowCompat
+
+          class MainActivity : AppCompatActivity() {
+
+              private lateinit var webView: WebView
+              private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+              private val appUrl = "https://maxigram.ai.studio"
+              private val primaryHost = "maxigram.ai.studio"
+
+              private val fileChooserLauncher =
+                  registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                      val callback = filePathCallback ?: return@registerForActivityResult
+                      filePathCallback = null
+                      if (result.resultCode == RESULT_OK) {
+                          val data = result.data
+                          val clipData = data?.clipData
+                          val uris = when {
+                              clipData != null && clipData.itemCount > 0 -> {
+                                  Array(clipData.itemCount) { i -> clipData.getItemAt(i).uri }
+                              }
+                              data?.data != null -> arrayOf(data.data!!)
+                              else -> null
+                          }
+                          callback.onReceiveValue(uris)
+                      } else {
+                          callback.onReceiveValue(null)
+                      }
+                  }
+
+              @SuppressLint("SetJavaScriptEnabled")
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  WindowCompat.setDecorFitsSystemWindows(window, true)
+                  window.statusBarColor = Color.parseColor("#090C12")
+                  window.navigationBarColor = Color.parseColor("#090C12")
+
+                  webView = WebView(this).apply {
+                      setBackgroundColor(Color.parseColor("#090C12"))
+                  }
+                  setContentView(webView)
+
+                  val cookieManager = CookieManager.getInstance()
+                  cookieManager.setAcceptCookie(true)
+                  cookieManager.setAcceptThirdPartyCookies(webView, true)
+
+                  webView.settings.apply {
+                      javaScriptEnabled = true
+                      domStorageEnabled = true
+                      databaseEnabled = true
+                      allowFileAccess = true
+                      mediaPlaybackRequiresUserGesture = false
+                      mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                      useWideViewPort = true
+                      loadWithOverviewMode = true
+                      setSupportZoom(false)
+                  }
+
+                  webView.webViewClient = object : WebViewClient() {
+                      override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                          val url = request?.url ?: return false
+                          val host = url.host ?: return false
+                          val keepInApp = host == primaryHost ||
+                              host.endsWith(".ai.studio") ||
+                              host.endsWith(".run.app")
+                          if (keepInApp) {
+                              return false
+                          }
+                          startActivity(Intent(Intent.ACTION_VIEW, url))
+                          return true
+                      }
+                  }
+
+                  webView.webChromeClient = object : WebChromeClient() {
+                      override fun onShowFileChooser(
+                          webView: WebView?,
+                          filePathCallback: ValueCallback<Array<Uri>>?,
+                          fileChooserParams: FileChooserParams?
+                      ): Boolean {
+                          this@MainActivity.filePathCallback?.onReceiveValue(null)
+                          this@MainActivity.filePathCallback = filePathCallback
+                          return try {
+                              val intent = fileChooserParams?.createIntent()
+                                  ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                                      addCategory(Intent.CATEGORY_OPENABLE)
+                                      type = "*/*"
+                                  }
+                              fileChooserLauncher.launch(intent)
+                              true
+                          } catch (_: Exception) {
+                              this@MainActivity.filePathCallback = null
+                              false
+                          }
+                      }
+                  }
+
+                  webView.setDownloadListener(DownloadListener { url, _, _, _, _ ->
+                      if (!url.isNullOrBlank() && (url.startsWith("https://") || url.startsWith("http://"))) {
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                      }
+                  })
+
+                  onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                      override fun handleOnBackPressed() {
+                          webView.evaluateJavascript("window.__maxigramBack ? window.__maxigramBack() : false") { result ->
+                              if (result == "true") return@evaluateJavascript
+                              if (webView.canGoBack()) {
+                                  webView.goBack()
+                              } else {
+                                  isEnabled = false
+                                  onBackPressedDispatcher.onBackPressed()
+                              }
+                          }
+                      }
+                  })
+
+                  if (savedInstanceState != null) {
+                      webView.restoreState(savedInstanceState)
+                  } else {
+                      webView.loadUrl(appUrl)
+                  }
+              }
+
+              override fun onSaveInstanceState(outState: Bundle) {
+                  super.onSaveInstanceState(outState)
+                  webView.saveState(outState)
+              }
+          }
+          MAXIGRAM_EOF
+
+          mkdir -p app/src/main/res/mipmap-mdpi app/src/main/res/mipmap-hdpi app/src/main/res/mipmap-xhdpi app/src/main/res/mipmap-xxhdpi app/src/main/res/mipmap-xxxhdpi
+          rm -f /tmp/maxigram_icon.png
+          curl -fsSL --max-time 10 "https://maxigram.ai.studio/pwa-512x512.png" -o /tmp/maxigram_icon.png || true
+          if ! file /tmp/maxigram_icon.png 2>/dev/null | grep -qi "PNG image"; then
+          base64 -d << 'MAXIGRAM_ICON_EOF' > /tmp/maxigram_icon.png
+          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
+    
